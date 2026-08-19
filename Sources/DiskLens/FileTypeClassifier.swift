@@ -3,8 +3,8 @@ import SwiftUI
 import AppKit
 
 // Maps file extensions to stable, human-recognizable colors used in both the
-// treemap and the legend panel. Colors are chosen to be bright and distinct on
-// both light and dark backgrounds — the cushion shader will darken them.
+// treemap and the legend panel. Each category carries a light and a dark
+// variant — the cushion shader will darken whichever it's handed.
 enum FileCategory: String, CaseIterable, Hashable {
     case video, audio, image, document, code, archive, app, data, system, other
 
@@ -23,36 +23,60 @@ enum FileCategory: String, CaseIterable, Hashable {
         }
     }
 
-    var color: Color {
+    // Single source of truth for the palette. Both `color` (SwiftUI) and
+    // `nsColor` (CoreGraphics) derive from this, so the legend and the
+    // treemap can never disagree about what "Video" looks like.
+    //
+    // The dark values are tuned for the near-black treemap backdrop. On the
+    // near-white light backdrop those same values wash out — yellow and
+    // green worst of all — so light gets its own hand-tuned table that
+    // deepens each hue rather than mechanically darkening it.
+    typealias RGB = (r: Double, g: Double, b: Double)
+
+    func rgb(_ scheme: ColorScheme) -> RGB {
+        scheme == .dark ? darkRGB : lightRGB
+    }
+
+    private var darkRGB: RGB {
         switch self {
-        case .video:    return Color(red: 0.95, green: 0.30, blue: 0.45)
-        case .audio:    return Color(red: 0.90, green: 0.55, blue: 0.20)
-        case .image:    return Color(red: 0.95, green: 0.80, blue: 0.20)
-        case .document: return Color(red: 0.35, green: 0.75, blue: 0.95)
-        case .code:     return Color(red: 0.40, green: 0.85, blue: 0.50)
-        case .archive:  return Color(red: 0.65, green: 0.40, blue: 0.85)
-        case .app:      return Color(red: 0.30, green: 0.55, blue: 0.95)
-        case .data:     return Color(red: 0.20, green: 0.80, blue: 0.75)
-        case .system:   return Color(red: 0.60, green: 0.60, blue: 0.65)
-        case .other:    return Color(red: 0.75, green: 0.50, blue: 0.55)
+        case .video:    return (0.95, 0.30, 0.45)
+        case .audio:    return (0.90, 0.55, 0.20)
+        case .image:    return (0.95, 0.80, 0.20)
+        case .document: return (0.35, 0.75, 0.95)
+        case .code:     return (0.40, 0.85, 0.50)
+        case .archive:  return (0.65, 0.40, 0.85)
+        case .app:      return (0.30, 0.55, 0.95)
+        case .data:     return (0.20, 0.80, 0.75)
+        case .system:   return (0.60, 0.60, 0.65)
+        case .other:    return (0.75, 0.50, 0.55)
         }
+    }
+
+    private var lightRGB: RGB {
+        switch self {
+        case .video:    return (0.86, 0.20, 0.36)
+        case .audio:    return (0.82, 0.45, 0.10)
+        case .image:    return (0.80, 0.62, 0.08)
+        case .document: return (0.20, 0.58, 0.82)
+        case .code:     return (0.22, 0.65, 0.35)
+        case .archive:  return (0.55, 0.30, 0.76)
+        case .app:      return (0.20, 0.44, 0.86)
+        case .data:     return (0.10, 0.62, 0.58)
+        case .system:   return (0.48, 0.48, 0.54)
+        case .other:    return (0.64, 0.38, 0.44)
+        }
+    }
+
+    func color(_ scheme: ColorScheme) -> Color {
+        let c = rgb(scheme)
+        return Color(red: c.r, green: c.g, blue: c.b)
     }
 
     // AppKit sibling of `color`, used by CoreGraphics rendering into a
     // CGContext (Color → CGColor isn't available until macOS 14).
-    var nsColor: NSColor {
-        switch self {
-        case .video:    return NSColor(red: 0.95, green: 0.30, blue: 0.45, alpha: 1)
-        case .audio:    return NSColor(red: 0.90, green: 0.55, blue: 0.20, alpha: 1)
-        case .image:    return NSColor(red: 0.95, green: 0.80, blue: 0.20, alpha: 1)
-        case .document: return NSColor(red: 0.35, green: 0.75, blue: 0.95, alpha: 1)
-        case .code:     return NSColor(red: 0.40, green: 0.85, blue: 0.50, alpha: 1)
-        case .archive:  return NSColor(red: 0.65, green: 0.40, blue: 0.85, alpha: 1)
-        case .app:      return NSColor(red: 0.30, green: 0.55, blue: 0.95, alpha: 1)
-        case .data:     return NSColor(red: 0.20, green: 0.80, blue: 0.75, alpha: 1)
-        case .system:   return NSColor(red: 0.60, green: 0.60, blue: 0.65, alpha: 1)
-        case .other:    return NSColor(red: 0.75, green: 0.50, blue: 0.55, alpha: 1)
-        }
+    func nsColor(_ scheme: ColorScheme) -> NSColor {
+        let c = rgb(scheme)
+        return NSColor(red: c.r, green: c.g, blue: c.b, alpha: 1)
     }
 }
 

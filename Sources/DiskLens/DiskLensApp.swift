@@ -16,8 +16,11 @@ struct DiskLensApp: App {
         Window("DiskLens", id: "main") {
             ContentView()
                 .environmentObject(model)
-                .preferredColorScheme(.dark)
-                .onAppear { model.loadAISettings() }
+                .preferredColorScheme(model.theme.colorScheme)
+                .onAppear {
+                    model.loadTheme()
+                    model.loadAISettings()
+                }
         }
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified)

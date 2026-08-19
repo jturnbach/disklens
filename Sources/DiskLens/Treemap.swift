@@ -174,6 +174,10 @@ struct TreemapView: View {
     @StateObject private var renderer = TreemapRenderer()
     @State private var hovered: FileNode? = nil
 
+    // Read from the environment rather than from AppModel.theme so this
+    // also tracks the OS flipping appearance while the app is on .system.
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         GeometryReader { geo in
             let displayRoot = zoomRoot ?? root
@@ -181,7 +185,7 @@ struct TreemapView: View {
             ZStack(alignment: .topLeading) {
                 // Base treemap bitmap. Scales natively via CALayer; no
                 // SwiftUI redraws on resize.
-                TreemapLayerView(image: renderer.image)
+                TreemapLayerView(image: renderer.image, scheme: scheme)
                     .allowsHitTesting(false)
 
                 // Lightweight selection + dim overlay. Only touches the
@@ -189,7 +193,8 @@ struct TreemapView: View {
                 SelectionOverlay(selectedNodes: selectedNodes,
                                  cachedRects: renderer.cachedRects,
                                  cachedLayoutSize: renderer.cachedLayoutSize,
-                                 currentSize: geo.size)
+                                 currentSize: geo.size,
+                                 scheme: scheme)
                     .allowsHitTesting(false)
 
                 // Hit layer. Scales click coordinates lazily — zero
@@ -212,17 +217,17 @@ struct TreemapView: View {
                          onDoubleClick: onDoubleClick,
                          onHover: { hovered = $0 })
             }
-            .background(Color(red: 0.08, green: 0.08, blue: 0.10))
+            .background(Color(nsColor: TreemapPalette.backdrop(scheme)))
             .overlay(alignment: .bottomLeading) {
                 if let h = hovered {
                     Text(tooltipText(h))
                         .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(TreemapPalette.labelText(scheme))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 5)
-                                .fill(Color.black.opacity(0.75))
+                                .fill(TreemapPalette.labelPill(scheme))
                         )
                         .padding(8)
                         .allowsHitTesting(false)
@@ -232,24 +237,38 @@ struct TreemapView: View {
                 renderer.requestLayout(root: displayRoot,
                                        size: geo.size,
                                        mutationToken: mutationToken,
+                                       scheme: scheme,
                                        immediate: true)
             }
             .onChange(of: geo.size) { newSize in
                 renderer.requestLayout(root: displayRoot,
                                        size: newSize,
                                        mutationToken: mutationToken,
+                                       scheme: scheme,
                                        immediate: false)
             }
             .onChange(of: mutationToken) { newToken in
                 renderer.requestLayout(root: displayRoot,
                                        size: geo.size,
                                        mutationToken: newToken,
+                                       scheme: scheme,
                                        immediate: true)
             }
             .onChange(of: displayRoot.map { ObjectIdentifier($0) }) { _ in
                 renderer.requestLayout(root: displayRoot,
                                        size: geo.size,
                                        mutationToken: mutationToken,
+                                       scheme: scheme,
+                                       immediate: true)
+            }
+            // Appearance switch: the bitmap has the old theme baked in, so
+            // it has to be redrawn immediately rather than waiting for the
+            // next scan or resize.
+            .onChange(of: scheme) { newScheme in
+                renderer.requestLayout(root: displayRoot,
+                                       size: geo.size,
+                                       mutationToken: mutationToken,
+                                       scheme: newScheme,
                                        immediate: true)
             }
         }
@@ -268,6 +287,7 @@ private struct SelectionOverlay: View {
     let cachedRects: [TreemapRect]
     let cachedLayoutSize: CGSize
     let currentSize: CGSize
+    let scheme: ColorScheme
 
     var body: some View {
         if selectedNodes.isEmpty
@@ -287,8 +307,13 @@ private struct SelectionOverlay: View {
                     var dim = Path()
                     dim.addRect(CGRect(origin: .zero, size: size))
                     for b in highlightBoxes { dim.addRect(b) }
+                    // On light the unselected area is knocked back with a
+                    // white veil instead of a black one — a black scrim
+                    // over pale tiles reads as a rendering fault.
                     ctx.fill(dim,
-                             with: .color(Color.black.opacity(0.55)),
+                             with: .color(scheme == .dark
+                                          ? Color.black.opacity(0.55)
+                                          : Color.white.opacity(0.62)),
                              style: FillStyle(eoFill: true))
                 }
 
@@ -296,16 +321,24 @@ private struct SelectionOverlay: View {
                 for b in highlightBoxes {
                     let path = Path(roundedRect: b.insetBy(dx: 0.5, dy: 0.5),
                                     cornerRadius: 1)
-                    ctx.stroke(path, with: .color(.black), lineWidth: 3)
-                    ctx.stroke(path, with: .color(.white), lineWidth: 1.5)
+                    ctx.stroke(path,
+                               with: .color(TreemapPalette.selectionUnder(scheme)),
+                               lineWidth: 3)
+                    ctx.stroke(path,
+                               with: .color(TreemapPalette.selectionOver(scheme)),
+                               lineWidth: 1.5)
                 }
 
                 // Per-file outline for file selections.
                 for r in fileTileRects {
                     let path = Path(roundedRect: r.insetBy(dx: 0.5, dy: 0.5),
                                     cornerRadius: 1)
-                    ctx.stroke(path, with: .color(.white), lineWidth: 2)
-                    ctx.stroke(path, with: .color(.black), lineWidth: 0.5)
+                    ctx.stroke(path,
+                               with: .color(TreemapPalette.selectionOver(scheme)),
+                               lineWidth: 2)
+                    ctx.stroke(path,
+                               with: .color(TreemapPalette.selectionUnder(scheme)),
+                               lineWidth: 0.5)
                 }
             }
         }

@@ -22,13 +22,11 @@ final class ChatWindowHost: NSObject, NSWindowDelegate {
         let host = ChatWindowHost()
         host.model = model
 
-        // Match the main window's dark theme. preferredColorScheme on the
-        // hosted SwiftUI view handles system colors; setting NSWindow's
-        // appearance covers the title bar chrome and window background.
-        let chatView = AIChatView()
-            .environmentObject(model)
-            .preferredColorScheme(.dark)
-        let hosting = NSHostingView(rootView: chatView)
+        // Match the main window's theme. NSHostingView captures its rootView
+        // once, so the color scheme is applied inside a view that observes
+        // the model — reading model.theme here would freeze this window on
+        // whatever theme was active when it was popped out.
+        let hosting = NSHostingView(rootView: FloatingChatRoot(model: model))
         hosting.autoresizingMask = [.width, .height]
 
         let window = NSWindow(
@@ -42,7 +40,8 @@ final class ChatWindowHost: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 380, height: 480)
-        window.appearance = NSAppearance(named: .darkAqua)
+        // No explicit window.appearance — inheriting from NSApp.appearance
+        // is what lets the title bar follow later theme switches.
         window.backgroundColor = NSColor.windowBackgroundColor
         window.contentView = hosting
         window.center()
@@ -70,5 +69,18 @@ final class ChatWindowHost: NSObject, NSWindowDelegate {
             }
             ChatWindowHost.activeHosts.removeAll { $0 === self }
         }
+    }
+}
+
+// Root of the popped-out chat window. Exists solely so the window's color
+// scheme tracks AppModel.theme — NSHostingView snapshots its rootView, so
+// the observation has to live inside the view tree.
+private struct FloatingChatRoot: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        AIChatView()
+            .environmentObject(model)
+            .preferredColorScheme(model.theme.colorScheme)
     }
 }

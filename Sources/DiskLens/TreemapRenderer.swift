@@ -18,31 +18,39 @@ final class TreemapRenderer: ObservableObject {
 
     private var cachedRootId: ObjectIdentifier? = nil
     private var cachedMutationToken: Int = -1
+    private var cachedScheme: ColorScheme? = nil
     private var debounceTask: Task<Void, Never>? = nil
 
     func requestLayout(root: FileNode?,
                        size: CGSize,
                        mutationToken: Int,
+                       scheme: ColorScheme,
                        immediate: Bool) {
         let rootId = root.map { ObjectIdentifier($0) }
         let tokenChanged = cachedMutationToken != mutationToken
         let rootChanged = cachedRootId != rootId
         let sizeChanged = cachedLayoutSize != size
+        // Theme colors are baked into the bitmap, so an appearance change
+        // has to force a re-render or the stale image survives.
+        let schemeChanged = cachedScheme != scheme
         let everRendered = image != nil && cachedLayoutSize != .zero
 
         // Nothing to do if nothing actually changed.
-        if !tokenChanged && !rootChanged && !sizeChanged && everRendered {
+        if !tokenChanged && !rootChanged && !sizeChanged && !schemeChanged
+            && everRendered {
             return
         }
 
         debounceTask?.cancel()
 
-        // First render, root change, or tree mutation: go synchronously so
-        // the user never sees an empty canvas.
-        if !everRendered || rootChanged || tokenChanged || immediate {
+        // First render, root change, tree mutation, or theme switch: go
+        // synchronously so the user never sees an empty or stale canvas.
+        if !everRendered || rootChanged || tokenChanged || schemeChanged
+            || immediate {
             performLayoutAndRender(root: root,
                                    size: size,
-                                   mutationToken: mutationToken)
+                                   mutationToken: mutationToken,
+                                   scheme: scheme)
             return
         }
 
@@ -55,14 +63,17 @@ final class TreemapRenderer: ObservableObject {
             if Task.isCancelled { return }
             self?.performLayoutAndRender(root: root,
                                          size: size,
-                                         mutationToken: mutationToken)
+                                         mutationToken: mutationToken,
+                                         scheme: scheme)
         }
     }
 
     private func performLayoutAndRender(root: FileNode?,
                                         size: CGSize,
-                                        mutationToken: Int) {
+                                        mutationToken: Int,
+                                        scheme: ColorScheme) {
         guard size.width > 1, size.height > 1 else { return }
+        cachedScheme = scheme
         guard let root = root else {
             cachedRects = []
             cachedLayoutSize = size
@@ -83,22 +94,29 @@ final class TreemapRenderer: ObservableObject {
         // the UI thread keeps clicks snappy.
         let renderables: [Renderable] = rects.map {
             Renderable(rect: $0.rect,
-                       color: FileTypeClassifier.category(for: $0.node).nsColor)
+                       color: FileTypeClassifier.category(for: $0.node)
+                           .nsColor(scheme))
         }
         let renderSize = size
         let token = mutationToken
         Task.detached(priority: .userInitiated) { [weak self] in
-            let cgImage = Self.render(renderables: renderables, size: renderSize)
+            let cgImage = Self.render(renderables: renderables,
+                                       size: renderSize,
+                                       scheme: scheme)
             await self?.applyRenderedImage(cgImage,
                                             token: token,
-                                            size: renderSize)
+                                            size: renderSize,
+                                            scheme: scheme)
         }
     }
 
     private func applyRenderedImage(_ cgImage: CGImage?,
                                      token: Int,
-                                     size: CGSize) {
-        guard cachedMutationToken == token, cachedLayoutSize == size else {
+                                     size: CGSize,
+                                     scheme: ColorScheme) {
+        guard cachedMutationToken == token,
+              cachedLayoutSize == size,
+              cachedScheme == scheme else {
             return
         }
         image = cgImage
@@ -112,7 +130,8 @@ final class TreemapRenderer: ObservableObject {
     }
 
     nonisolated private static func render(renderables: [Renderable],
-                                             size: CGSize) -> CGImage? {
+                                             size: CGSize,
+                                             scheme: ColorScheme) -> CGImage? {
         let pxW = max(1, Int(size.width.rounded()))
         let pxH = max(1, Int(size.height.rounded()))
         let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -131,75 +150,18 @@ final class TreemapRenderer: ObservableObject {
         ctx.translateBy(x: 0, y: CGFloat(pxH))
         ctx.scaleBy(x: 1, y: -1)
 
-        // Dark backdrop so tiny gaps read as separators.
-        ctx.setFillColor(NSColor(red: 0.08, green: 0.08, blue: 0.10, alpha: 1).cgColor)
+        // Backdrop so tiny gaps read as separators.
+        ctx.setFillColor(TreemapPalette.backdrop(scheme).cgColor)
         ctx.fill(CGRect(origin: .zero, size: size))
 
         for r in renderables {
-            drawCushion(ctx: ctx, rect: r.rect, color: r.color)
+            TreemapPalette.drawCushion(ctx: ctx,
+                                       rect: r.rect,
+                                       color: r.color,
+                                       scheme: scheme)
         }
 
         return ctx.makeImage()
-    }
-
-    nonisolated private static func drawCushion(ctx: CGContext,
-                                                  rect: CGRect,
-                                                  color: NSColor) {
-        if rect.width < 1 || rect.height < 1 { return }
-        ctx.setFillColor(color.cgColor)
-        ctx.fill(rect)
-
-        // Skip cushion shading on sub-pixel tiles — invisible anyway.
-        guard rect.width > 3 && rect.height > 3 else { return }
-
-        let space = CGColorSpaceCreateDeviceRGB()
-
-        // Top-left highlight.
-        let highlightColors = [
-            NSColor(white: 1, alpha: 0.55).cgColor,
-            NSColor(white: 1, alpha: 0.08).cgColor,
-            NSColor(white: 1, alpha: 0.0).cgColor
-        ] as CFArray
-        if let grad = CGGradient(colorsSpace: space,
-                                 colors: highlightColors,
-                                 locations: [0, 0.5, 1]) {
-            ctx.saveGState()
-            ctx.addRect(rect)
-            ctx.clip()
-            ctx.drawLinearGradient(
-                grad,
-                start: CGPoint(x: rect.minX, y: rect.minY),
-                end: CGPoint(x: rect.minX + rect.width * 0.55,
-                             y: rect.minY + rect.height * 0.55),
-                options: [])
-            ctx.restoreGState()
-        }
-
-        // Bottom-right shadow.
-        let shadowColors = [
-            NSColor(white: 0, alpha: 0.0).cgColor,
-            NSColor(white: 0, alpha: 0.10).cgColor,
-            NSColor(white: 0, alpha: 0.45).cgColor
-        ] as CFArray
-        if let grad = CGGradient(colorsSpace: space,
-                                 colors: shadowColors,
-                                 locations: [0, 0.5, 1]) {
-            ctx.saveGState()
-            ctx.addRect(rect)
-            ctx.clip()
-            ctx.drawLinearGradient(
-                grad,
-                start: CGPoint(x: rect.minX + rect.width * 0.45,
-                               y: rect.minY + rect.height * 0.45),
-                end: CGPoint(x: rect.maxX, y: rect.maxY),
-                options: [])
-            ctx.restoreGState()
-        }
-
-        // Border.
-        ctx.setStrokeColor(NSColor(white: 0, alpha: 0.55).cgColor)
-        ctx.setLineWidth(0.5)
-        ctx.stroke(rect)
     }
 }
 
@@ -209,12 +171,13 @@ final class TreemapRenderer: ObservableObject {
 // is the single fastest way to display a scalable bitmap on macOS.
 struct TreemapLayerView: NSViewRepresentable {
     let image: CGImage?
+    let scheme: ColorScheme
 
     func makeNSView(context: Context) -> TreemapNSLayerView {
         let v = TreemapNSLayerView()
         v.wantsLayer = true
         v.layerContentsRedrawPolicy = .never
-        v.setupLayer()
+        v.setupLayer(scheme: scheme)
         return v
     }
 
@@ -222,6 +185,11 @@ struct TreemapLayerView: NSViewRepresentable {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         view.layer?.contents = image
+        // Repainted here as well as at setup: the layer shows through
+        // during live resize, so a stale backdrop would flash the previous
+        // theme until the next bitmap lands.
+        view.layer?.backgroundColor =
+            TreemapPalette.backdrop(scheme).cgColor
         CATransaction.commit()
     }
 }
@@ -230,15 +198,12 @@ final class TreemapNSLayerView: NSView {
     override var wantsUpdateLayer: Bool { true }
     override var isFlipped: Bool { true }
 
-    func setupLayer() {
+    func setupLayer(scheme: ColorScheme) {
         layer = CALayer()
         layer?.contentsGravity = .resize
         layer?.magnificationFilter = .linear
         layer?.minificationFilter = .linear
-        layer?.backgroundColor = NSColor(red: 0.08,
-                                          green: 0.08,
-                                          blue: 0.10,
-                                          alpha: 1).cgColor
+        layer?.backgroundColor = TreemapPalette.backdrop(scheme).cgColor
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }

@@ -17,6 +17,8 @@ struct StackedUsageBar: View {
     let freeBytes: Int64
     let totalCapacity: Int64
 
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         Canvas { ctx, size in
             guard totalCapacity > 0 else { return }
@@ -32,9 +34,9 @@ struct StackedUsageBar: View {
                 // Subtle vertical highlight for a hint of depth.
                 ctx.fill(Path(rect), with: .linearGradient(
                     Gradient(colors: [
-                        Color.white.opacity(0.22),
+                        Color.white.opacity(scheme == .dark ? 0.22 : 0.16),
                         Color.clear,
-                        Color.black.opacity(0.18)
+                        Color.black.opacity(scheme == .dark ? 0.18 : 0.12)
                     ]),
                     startPoint: CGPoint(x: rect.midX, y: rect.minY),
                     endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
@@ -43,10 +45,11 @@ struct StackedUsageBar: View {
             // Free-space tail.
             if x < w - 0.5 {
                 let rect = CGRect(x: x, y: 0, width: w - x, height: h)
-                ctx.fill(Path(rect), with: .color(Color.gray.opacity(0.22)))
+                ctx.fill(Path(rect),
+                         with: .color(Color.gray.opacity(scheme == .dark ? 0.22 : 0.18)))
                 ctx.fill(Path(rect), with: .linearGradient(
                     Gradient(colors: [
-                        Color.white.opacity(0.10),
+                        Color.white.opacity(scheme == .dark ? 0.10 : 0.06),
                         Color.clear
                     ]),
                     startPoint: CGPoint(x: rect.midX, y: rect.minY),
@@ -65,6 +68,7 @@ struct StackedUsageBar: View {
 
 struct SidePane: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ScrollView {
@@ -85,7 +89,7 @@ struct SidePane: View {
         var usedSegments = model.legend.map { (cat, bytes) in
             StackedUsageBar.Segment(
                 name: cat.displayName,
-                color: cat.color,
+                color: cat.color(scheme),
                 bytes: bytes)
         }
         let scannedBytes = model.root?.totalSize ?? 0
@@ -93,7 +97,9 @@ struct SidePane: View {
         let freeBytes: Int64
         var unscannedBytes: Int64 = 0
         let titleSubtitle: (String, String)
-        let unscannedColor = Color(red: 0.45, green: 0.45, blue: 0.50)
+        let unscannedColor = scheme == .dark
+            ? Color(red: 0.45, green: 0.45, blue: 0.50)
+            : Color(red: 0.62, green: 0.62, blue: 0.66)
 
         if model.scanRootIsVolume && model.volumeTotalBytes > 0 {
             total = model.volumeTotalBytes
@@ -188,7 +194,7 @@ struct SidePane: View {
 
     @ViewBuilder
     private func legendDot(cat: FileCategory, bytes: Int64, total: Int64) -> some View {
-        legendDotRaw(color: cat.color,
+        legendDotRaw(color: cat.color(scheme),
                      title: cat.displayName,
                      bytes: bytes,
                      total: total)
@@ -201,7 +207,8 @@ struct SidePane: View {
             Circle()
                 .fill(color)
                 .frame(width: 8, height: 8)
-                .overlay(Circle().strokeBorder(Color.black.opacity(0.25), lineWidth: 0.5))
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.25),
+                                               lineWidth: 0.5))
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
                     .font(.system(size: 11, weight: .medium, design: .rounded))
@@ -330,7 +337,7 @@ struct SidePane: View {
             }
             ZStack {
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.black.opacity(0.18))
+                    .fill(Color.primary.opacity(0.08))
                 if n.isDirectory {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: n.url.path))
                         .resizable()

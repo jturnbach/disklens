@@ -16,6 +16,35 @@ final class AppModel: ObservableObject {
     @Published var showPreview: Bool = false
     @Published var showWelcome: Bool = true
 
+    // ----- Appearance -----
+    // Defaults to .system so a fresh install follows macOS. Setting this
+    // also stamps NSApp.appearance, which is what drags the titlebar chrome
+    // and the popped-out chat window along — those are AppKit surfaces that
+    // SwiftUI's preferredColorScheme doesn't reach.
+    private let themeKey = "DiskLens.appTheme"
+
+    @Published var theme: AppTheme = .system {
+        didSet {
+            guard oldValue != theme else { return }
+            UserDefaults.standard.set(theme.rawValue, forKey: themeKey)
+            applyAppearance()
+        }
+    }
+
+    func loadTheme() {
+        if let raw = UserDefaults.standard.string(forKey: themeKey),
+           let t = AppTheme(rawValue: raw) {
+            theme = t
+        }
+        applyAppearance()
+    }
+
+    func cycleTheme() { theme = theme.next }
+
+    private func applyAppearance() {
+        NSApp?.appearance = theme.nsAppearance
+    }
+
     // Set when the scan root happens to be the mount point of a volume. Used
     // by the side pane to draw a "free space" tail on the stacked bar so the
     // bar can represent total volume capacity, not just what we scanned.
@@ -780,6 +809,7 @@ final class AppModel: ObservableObject {
 
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack {
@@ -788,7 +818,7 @@ struct ContentView: View {
             // so Cmd+W / red-button quit still work, and lets the AI setup
             // sheet stack above it without modal-on-modal limitations.
             if model.showWelcome {
-                Color.black.opacity(0.55)
+                Color.black.opacity(scheme == .dark ? 0.55 : 0.28)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture { /* swallow */ }
@@ -796,7 +826,8 @@ struct ContentView: View {
                 WelcomeView()
                     .environmentObject(model)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
-                    .shadow(color: .black.opacity(0.5), radius: 30, y: 8)
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.22),
+                            radius: 30, y: 8)
             }
         }
         .animation(.easeInOut(duration: 0.18), value: model.showWelcome)
@@ -915,6 +946,8 @@ private struct Toolbar: View {
                 }
             }
 
+            ThemeButton()
+
             ToolbarButton(title: "Preview",
                           systemImage: model.showPreview ? "sidebar.right" : "sidebar.right",
                           tint: model.showPreview ? .accentColor : .secondary,
@@ -980,6 +1013,34 @@ private struct ToolbarButton: View {
             .toolbarChip(highlighted: highlighted)
         }
         .buttonStyle(.plain)
+    }
+}
+
+// Appearance switcher. One click cycles System → Light → Dark; the icon and
+// tooltip name the current state, so the control reads as a status as well
+// as a button.
+private struct ThemeButton: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Button {
+            model.cycleTheme()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: model.theme.icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    // Keeps the chip from resizing as the glyph changes
+                    // between the three states.
+                    .frame(width: 15)
+                Text(model.theme.label)
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .toolbarChip()
+        }
+        .buttonStyle(.plain)
+        .help(model.theme.helpText)
+        .accessibilityLabel("Appearance: \(model.theme.label)")
     }
 }
 
